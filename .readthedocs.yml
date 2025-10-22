@@ -1,0 +1,7 @@
+version: 2
+python:
+  version: "3.8"
+  install:
+    - path: .
+      method: pip
+    - requirements: "docs/requirements.txt"
