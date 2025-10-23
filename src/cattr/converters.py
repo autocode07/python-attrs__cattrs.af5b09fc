@@ -554,23 +554,8 @@ class Converter(object):
 
     @staticmethod
     def _get_dis_func(union):
-        # type: (Type) -> Callable[..., Type]
         """Fetch or try creating a disambiguation function for a union."""
-        union_types = union.__args__
-        if NoneType in union_types:  # type: ignore
-            # We support unions of attrs classes and NoneType higher in the
-            # logic.
-            union_types = tuple(
-                e for e in union_types if e is not NoneType  # type: ignore
-            )
-
-        if not all(has(get_origin(e) or e) for e in union_types):
-            raise StructureHandlerNotFoundError(
-                "Only unions of attrs classes supported "
-                "currently. Register a loads hook manually.",
-                type_=union,
-            )
-        return create_uniq_field_dis_func(*union_types)
+        return create_uniq_field_dis_func(*union.__args__)
 
 
 class GenConverter(Converter):
