@@ -441,7 +441,7 @@ def make_mapping_structure_fn(
                 (key_type,) = args
                 val_type = Any
 
-        is_bare_dict = val_type is Any and key_type is Any
+        is_bare_dict = key_type is Any and val_type is Any
         if not is_bare_dict:
             # We can do the dispatch here and now.
             key_handler = converter._structure_func.dispatch(key_type)
