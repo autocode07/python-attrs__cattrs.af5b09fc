@@ -85,7 +85,7 @@ def is_optional(typ):
     )
 
 
-class Converter(object):
+class Converter():
     """Converts between structured and unstructured data."""
 
     __slots__ = (
