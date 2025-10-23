@@ -449,20 +449,8 @@ class Converter(object):
         # For public use.
 
         conv_obj = {}  # Start with a fresh dict, to ignore extra keys.
-        for a in fields(cl):  # type: ignore
-            name = a.name
 
-            try:
-                val = obj[name]
-            except KeyError:
-                continue
-
-            if name[0] == "_":
-                name = name[1:]
-
-            conv_obj[name] = self._structure_attribute(a, val)
-
-        return cl(**conv_obj)  # type: ignore
+        return cl(**conv_obj)
 
     def _structure_list(self, obj, cl):
         """Convert an iterable to a potentially generic list."""
