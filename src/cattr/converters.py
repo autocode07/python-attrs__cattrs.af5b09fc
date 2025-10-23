@@ -516,8 +516,6 @@ class Converter(object):
                 }
 
     def _structure_optional(self, obj, union):
-        if obj is None:
-            return None
         union_params = union.__args__
         other = (
             union_params[0] if union_params[1] is NoneType else union_params[1]
