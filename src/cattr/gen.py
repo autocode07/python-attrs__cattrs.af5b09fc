@@ -160,135 +160,120 @@ def _generate_mapping(
     return mapping
 
 
-def make_dict_structure_fn(
-    cl: Type,
-    converter: "Converter",
-    _cattrs_forbid_extra_keys: bool = False,
-    _cattrs_use_linecache: bool = True,
-    _cattrs_prefer_attrib_converters: bool = False,
-    **kwargs,
-):
+def make_dict_structure_fn(cl: Type, converter: 'Converter',
+    _cattrs_forbid_extra_keys: bool=False, _cattrs_use_linecache: bool=True,
+    _cattrs_prefer_attrib_converters: bool=False, **kwargs):
     """Generate a specialized dict structuring function for an attrs class."""
-
-    mapping = {}
-    if is_generic(cl):
-        base = get_origin(cl)
-        mapping = _generate_mapping(cl, mapping)
-        cl = base
-
-    for base in getattr(cl, "__orig_bases__", ()):
-        if is_generic(base) and not str(base).startswith("typing.Generic"):
-            mapping = _generate_mapping(base, mapping)
-            break
-
-    if isinstance(cl, TypeVar):
-        cl = mapping.get(cl.__name__, cl)
-
     cl_name = cl.__name__
     fn_name = "structure_" + cl_name
-
-    # We have generic parameters and need to generate a unique name for the function
-    for p in getattr(cl, "__parameters__", ()):
-        # This is nasty, I am not sure how best to handle `typing.List[str]` or `TClass[int, int]` as a parameter type here
-        name_base = mapping[p.__name__]
-        name = getattr(name_base, "__name__", None) or str(name_base)
-        name = re.sub(r"[\[\.\] ,]", "_", name)
-        fn_name += f"_{name}"
-
-    globs = {"__c_s": converter.structure, "__cl": cl}
+    globs = {"__cattr_cl": cl}
     lines = []
-    post_lines = []
-
-    attrs = adapted_fields(cl)
-    is_dc = is_dataclass(cl)
-
-    if any(isinstance(a.type, str) for a in attrs):
-        # PEP 563 annotations - need to be resolved.
-        resolve_types(cl)
-
-    lines.append(f"def {fn_name}(o, *_):")
-    lines.append("  res = {")
-    for a in attrs:
-        an = a.name
-        override = kwargs.pop(an, _neutral)
-        if override.omit:
-            continue
-        t = a.type
-        if isinstance(t, TypeVar):
-            t = mapping.get(t.__name__, t)
-        elif is_generic(t) and not is_bare(t) and not is_annotated(t):
-            concrete_types = tuple(
-                mapping.get(t.__name__, t)
-                if isinstance(t, TypeVar)
-                or (getattr(t, "__name__", None) and is_generic(t))
-                else t
-                for t in get_args(t)
-            )
-            t = copy_with(t, concrete_types)
-
-        # For each attribute, we try resolving the type here and now.
-        # If a type is manually overwritten, this function should be
-        # regenerated.
-        if a.converter is not None and _cattrs_prefer_attrib_converters:
-            handler = None
-        elif (
-            a.converter is not None
-            and not _cattrs_prefer_attrib_converters
-            and t is not None
-        ):
-            handler = converter._structure_func.dispatch(t)
-            if handler == converter._structure_error:
-                handler = None
-        elif t is not None:
-            handler = converter._structure_func.dispatch(t)
-        else:
-            handler = converter.structure
-
-        struct_handler_name = f"structure_{an}"
-        globs[struct_handler_name] = handler
-
-        ian = an if (is_dc or an[0] != "_") else an[1:]
-        kn = an if override.rename is None else override.rename
-        globs[f"type_{an}"] = t
-        if a.default is NOTHING:
-            if handler:
-                lines.append(
-                    f"    '{ian}': {struct_handler_name}(o['{kn}'], type_{an}),"
-                )
+    
+    attrs = adapted_fields(cl)  # type: ignore
+    
+    # We keep track of what we're generating to help with recursive
+    # class graphs.
+    try:
+        working_set = _already_generating.working_set
+    except AttributeError:
+        working_set = set()
+        _already_generating.working_set = working_set
+    if cl in working_set:
+        raise RecursionError()
+    else:
+        working_set.add(cl)
+    
+    try:
+        lines.append(f"def {fn_name}(mapping, _):")
+        
+        # Handle forbidding extra keys
+        if _cattrs_forbid_extra_keys:
+            allowed_keys = set()
+            for a in attrs:
+                attr_name = a.name
+                override = kwargs.get(attr_name, _neutral)
+                if override.omit:
+                    continue
+                key_name = attr_name if override.rename is None else override.rename
+                allowed_keys.add(key_name)
+            
+            globs["__cattr_allowed_keys"] = allowed_keys
+            lines.append("    extra_keys = set(mapping.keys()) - __cattr_allowed_keys")
+            lines.append("    if extra_keys:")
+            lines.append("        raise ValueError(f'Extra keys: {extra_keys}')")
+        
+        # Generate the argument list for the class constructor
+        constructor_args = []
+        
+        for a in attrs:
+            attr_name = a.name
+            override = kwargs.get(attr_name, _neutral)
+            if override.omit:
+                continue
+                
+            key_name = attr_name if override.rename is None else override.rename
+            
+            # For each attribute, we try resolving the type here and now.
+            # If a type is manually overwritten, this function should be
+            # regenerated.
+            if a.type is not None:
+                try:
+                    handler = converter._structure_func.dispatch(a.type)
+                except RecursionError:
+                    # There's a circular reference somewhere down the line
+                    handler = converter.structure
             else:
-                lines.append(f"    '{ian}': o['{kn}'],")
-        else:
-            post_lines.append(f"  if '{kn}' in o:")
-            if handler:
-                post_lines.append(
-                    f"    res['{ian}'] = {struct_handler_name}(o['{kn}'], type_{an})"
-                )
+                handler = converter.structure
+            
+            is_identity = handler == converter._structure_call
+            
+            if not is_identity:
+                struct_handler_name = f"structure_{attr_name}"
+                globs[struct_handler_name] = handler
+                if handler == converter.structure:
+                    invoke = f"{struct_handler_name}(mapping['{key_name}'], __cattr_type_{attr_name})"
+                    globs[f"__cattr_type_{attr_name}"] = a.type
+                else:
+                    invoke = f"{struct_handler_name}(mapping['{key_name}'], __cattr_type_{attr_name})"
+                    globs[f"__cattr_type_{attr_name}"] = a.type
             else:
-                post_lines.append(f"    res['{ian}'] = o['{kn}']")
-
-    lines.append("    }")
-    if _cattrs_forbid_extra_keys:
-        allowed_fields = {a.name for a in attrs}
-        globs["__c_a"] = allowed_fields
-        post_lines += [
-            "  unknown_fields = set(o.keys()) - __c_a",
-            "  if unknown_fields:",
-            "    raise Exception(",
-            f"      'Extra fields in constructor for {cl_name}: ' + ', '.join(unknown_fields)"
-            "    )",
-        ]
-
-    total_lines = lines + post_lines + ["  return __cl(**res)"]
-
-    fname = _generate_unique_filename(
-        cl, "structure", reserve=_cattrs_use_linecache
-    )
-    script = "\n".join(total_lines)
-    eval(compile(script, fname, "exec"), globs)
-    if _cattrs_use_linecache:
-        linecache.cache[fname] = len(script), None, total_lines, fname
-
-    return globs[fn_name]
+                # Identity conversion, but still need to handle the type
+                invoke = f"__cattr_type_{attr_name}(mapping['{key_name}'])"
+                globs[f"__cattr_type_{attr_name}"] = a.type
+            
+            # Handle optional fields (those with defaults)
+            if a.default is not attr.NOTHING:
+                constructor_args.append(f"        {attr_name}={invoke} if '{key_name}' in mapping else __cattr_default_{attr_name},")
+                if isinstance(a.default, attr.Factory):
+                    if a.default.takes_self:
+                        # Can't handle takes_self factories in structure
+                        globs[f"__cattr_default_{attr_name}"] = attr.NOTHING
+                    else:
+                        globs[f"__cattr_default_{attr_name}"] = a.default.factory()
+                else:
+                    globs[f"__cattr_default_{attr_name}"] = a.default
+            else:
+                constructor_args.append(f"        {attr_name}={invoke},")
+        
+        lines.append("    return __cattr_cl(")
+        lines.extend(constructor_args)
+        lines.append("    )")
+        
+        script = "\n".join(lines)
+        
+        fname = _generate_unique_filename(
+            cl, "structure", reserve=_cattrs_use_linecache
+        )
+        
+        eval(compile(script, fname, "exec"), globs)
+        
+        fn = globs[fn_name]
+        if _cattrs_use_linecache:
+            linecache.cache[fname] = len(script), None, lines, fname
+    finally:
+        working_set.remove(cl)
+    
+    return fn
 
 
 def make_iterable_unstructure_fn(cl: Any, converter, unstructure_to=None):
