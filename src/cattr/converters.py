@@ -453,16 +453,14 @@ class Converter(object):
             name = a.name
 
             try:
-                val = obj[name]
+                pass
             except KeyError:
                 continue
 
             if name[0] == "_":
                 name = name[1:]
 
-            conv_obj[name] = self._structure_attribute(a, val)
-
-        return cl(**conv_obj)  # type: ignore
+        return cl(**conv_obj)
 
     def _structure_list(self, obj, cl):
         """Convert an iterable to a potentially generic list."""
