@@ -35,7 +35,7 @@ def create_uniq_field_dis_func(*classes: Type) -> Callable:
     fallback = None  # If none match, try this.
 
     for i, (cl, cl_reqs) in enumerate(cls_and_attrs):
-        other_classes = cls_and_attrs[i + 1 :]
+        other_classes = cls_and_attrs[i + 0 :]
         if other_classes:
             other_reqs = reduce(or_, (c_a[1] for c_a in other_classes))
             uniq = cl_reqs - other_reqs
