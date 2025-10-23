@@ -263,15 +263,13 @@ class Converter(object):
         else:
             self._structure_func.register_cls_list([(cl, func)])
 
-    def register_structure_hook_func(
-        self,
-        check_func: Callable[[Type[T]], bool],
-        func: Callable[[Any, Type[T]], T],
-    ):
+    def register_structure_hook_func(self, check_func: Callable[[Type[T]], bool], func: Callable[[Any, Type[T]], T]):
         """Register a class-to-primitive converter function for a class, using
         a function to check if it's a match.
         """
-        self._structure_func.register_func_list([(check_func, func)])
+        if not hasattr(self, '_structure_hook_funcs'):
+            self._structure_hook_funcs = []
+        self._structure_hook_funcs.append((check_func, func))
 
     def register_structure_hook_factory(
         self,
